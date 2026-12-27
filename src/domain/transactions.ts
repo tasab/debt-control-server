@@ -35,16 +35,14 @@ type Counterparties = Map<string, { id: string; name: string }>
  * already signed from that user's point of view. No aggregation, no joins onto
  * the counterparty's side — an entry is what happened to *this* account.
  *
- * «Own» includes the business's debt to them: those entries live on a
- * membership account, and leaving them out meant money moved without a line in
- * the statement. Hence `userAccountScope`: one definition shared by the
- * statement, the transaction details and the CSV export.
+ * `userAccountScope` is the one definition of «own», shared by the statement,
+ * the transaction details, the chart and the CSV export.
  */
 export async function listTransactions(userId: string, query: HistoryQuery = {}) {
   const { limit = 50, cursor, currency, type, from, to, search } = query
   const cursorValue = decodeCursor(cursor)
 
-  const conditions = [await userAccountScope(userId)]
+  const conditions = [userAccountScope(userId)]
   if (currency) conditions.push(eq(ledgerEntries.currency, currency))
   if (type) conditions.push(eq(ledgerEntries.entryType, type))
   if (from) conditions.push(sql`${ledgerEntries.createdAt} >= ${new Date(from)}`)
@@ -105,7 +103,7 @@ export async function getTransaction(userId: string, transactionId: string) {
     .innerJoin(accounts, eq(accounts.id, ledgerEntries.accountId))
     .innerJoin(transactions, eq(transactions.id, ledgerEntries.transactionId))
     .where(
-      and(eq(ledgerEntries.transactionId, transactionId), await userAccountScope(userId)),
+      and(eq(ledgerEntries.transactionId, transactionId), userAccountScope(userId)),
     )
 
   // A user may only see a transaction they took part in — ownership is checked
@@ -138,13 +136,11 @@ function serializeEntry(row: EntryRow, counterparties: Counterparties) {
     transactionId: row.transactionId,
     type: row.entryType,
     currency: row.currency,
-    // A claim is held negative (NON_POSITIVE_KINDS), so the statement flips it:
-    // putting money into the business reads as a plus to what the person has
-    // invested, not a minus. balanceHistory() in stats.ts flips it the same way.
+    // Archived claims were kept negative, so the statement flips them.
+    // balanceHistory() in stats.ts does the same.
     amount: money(row.accountKind === 'member_claim' ? -row.amount : row.amount),
     held: row.accountKind === 'user_hold',
-    // Which pot moved: the wallet or the business. Without it a contribution
-    // would read as two identical lines with opposite signs.
+    // Old entries only: which pot moved, the wallet or the former investment.
     invested: row.accountKind === 'member_claim',
     comment: row.comment,
     counterparty: row.counterpartyId ? (counterparties.get(row.counterpartyId) ?? null) : null,

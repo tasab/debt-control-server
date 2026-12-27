@@ -6,13 +6,11 @@ import type { Money } from './types.ts'
 export const money = serializeAmount
 export const iso = (date: Date | string | null | undefined): string | null => (date ? new Date(date).toISOString() : null)
 
-export const serializeUser = (user: Record<string, any>, extra: Record<string, unknown> = {}) => ({
+export const serializeUser = (user: Record<string, any>) => ({
   id: user.id,
   email: user.email,
   displayName: user.displayName,
-  capabilities: user.capabilities,
   isAdmin: user.isAdmin ?? false,
-  ...extra,
 })
 
 export const serializeCurrency = (c: Record<string, any>) => ({

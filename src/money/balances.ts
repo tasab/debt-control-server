@@ -81,19 +81,3 @@ export async function availableBalance(
   return BigInt((row?.balance ?? 0) as string | number | bigint)
 }
 
-/** All balances of a business: wallets and registers, split by kind. */
-export async function businessBalances(businessId: string, tx: DbOrTx = db) {
-  const rows = await tx
-    .select({
-      accountId: accounts.id,
-      kind: accounts.kind,
-      currency: accounts.currency,
-      name: accounts.name,
-      balance: sql`COALESCE(${accountBalances.balance}, 0)`,
-    })
-    .from(accounts)
-    .leftJoin(accountBalances, eq(accountBalances.accountId, accounts.id))
-    .where(and(eq(accounts.ownerType, 'business'), eq(accounts.ownerId, businessId)))
-
-  return rows.map((r) => ({ ...r, balance: BigInt(r.balance as string) }))
-}

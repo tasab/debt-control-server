@@ -6,26 +6,20 @@ import { config } from '../config.ts'
 import { AppError, errors } from '../errors.ts'
 import { newId } from '../money/amount.ts'
 import { userWallet } from '../money/accounts.ts'
-import type { Capability, RequestContext } from '../types.ts'
+import type { RequestContext } from '../types.ts'
 
 export type User = typeof users.$inferSelect
 export type Session = typeof sessions.$inferSelect
-
-const CAPABILITIES: Capability[] = ['invest', 'borrow']
 
 export async function register(
   {
     email,
     password,
     displayName,
-    capability,
-  }: { email: string; password: string; displayName: string; capability: Capability },
+  }: { email: string; password: string; displayName: string },
   context: RequestContext = {},
 ): Promise<User> {
   const normalizedEmail = email.trim().toLowerCase()
-  if (!CAPABILITIES.includes(capability)) {
-    throw errors.validation('Оберіть режим роботи', { capability: 'invest або borrow' })
-  }
 
   const [existing] = await db
     .select({ id: users.id })
@@ -48,7 +42,6 @@ export async function register(
         email: normalizedEmail,
         passwordHash,
         displayName: displayName.trim(),
-        capabilities: [capability],
       })
       .returning()
 
@@ -65,7 +58,6 @@ export async function register(
       action: 'user.register',
       entity: 'user',
       entityId: created.id,
-      data: { capability },
       ip: context.ip ?? null,
       userAgent: context.userAgent ?? null,
     })
@@ -88,7 +80,7 @@ export async function login(
 
   // Same error for unknown email and wrong password — no user enumeration.
   const invalid = new AppError('INVALID_CREDENTIALS', 'Невірна пошта або пароль', { status: 401 })
-  if (!user) {
+  if (!user?.passwordHash) {
     // Constant-ish work even when the user is missing, so timing does not leak.
     await hash(password)
     throw invalid
@@ -202,7 +194,8 @@ export async function searchUsers({
   return rows.map((r) => ({ id: r.id, displayName: r.displayName, hint: maskEmail(r.email) }))
 }
 
-function maskEmail(email: string): string {
+function maskEmail(email: string | null): string {
+  if (!email) return 'без входу'
   const [name, domain] = email.split('@')
   const head = name.slice(0, 2)
   return `${head}${'•'.repeat(Math.max(name.length - 2, 1))}@${domain}`

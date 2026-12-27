@@ -1,11 +1,12 @@
 import {
   adjustBalance,
+  createPerson,
   deleteParticipant,
   listParticipants,
   participantAdjustments,
 } from '../domain/admin.ts'
 import { listTransactions } from '../domain/transactions.ts'
-import { adjustBalanceSchema, listParticipantsSchema } from '../validation/admin.ts'
+import { adjustBalanceSchema, createPersonSchema, listParticipantsSchema } from '../validation/admin.ts'
 import { idempotencyKeyOf } from '../idempotency.ts'
 import { iso, money, serializeWallet } from '../serialize.ts'
 import { contextOf } from '../types.ts'
@@ -15,8 +16,8 @@ import type { FastifyInstance } from 'fastify'
 type IdParams = { Params: { id: string } }
 
 export default async function adminRoutes(fastify: FastifyInstance) {
-  // Every route here is behind `guard(['admin'])` — capability checks live on
-  // the server, never in the client's navigation (PLATFORM_PLAN §8).
+  // Every route here is behind `guard(['admin'])` — the check lives on
+  // the server, never in the client's navigation.
   // М'яке видалення: рядок лишається заради проводок, але людина зникає зі
   // списків і втрачає активні сесії.
   // `force=true` дописує залишки й видаляє попри них. Прапорець явний, щоб
@@ -32,7 +33,6 @@ export default async function adminRoutes(fastify: FastifyInstance) {
       writtenOff: result.writtenOff.map((row) => ({
         currency: row.currency,
         amount: money(row.amount),
-        source: row.source,
       })),
     }
   })
@@ -45,22 +45,20 @@ export default async function adminRoutes(fastify: FastifyInstance) {
         id: user.id,
         email: user.email,
         displayName: user.displayName,
-        capabilities: user.capabilities,
         isAdmin: user.isAdmin,
-        businessName: user.businessName,
         wallets: user.wallets.map(serializeWallet),
-        invested: user.invested.map((row) => ({
-          memberId: row.memberId,
-          currency: row.currency,
-          amount: money(row.amount),
-          businessName: row.businessName,
-        })),
       })),
     }
   })
 
+  fastify.post('/admin/users', { preHandler: fastify.guard(['admin']) }, async (request, reply) => {
+    const { displayName } = createPersonSchema.parse(request.body)
+    const person = await createPerson({ adminId: request.user.id, displayName }, contextOf(request))
+    return reply.code(201).send({ id: person.id, displayName: person.displayName })
+  })
+
   /**
-   * Виписка учасника очима адміна.
+   * Виписка людини очима адміна.
    *
    * Те саме, що людина бачить у своїй історії, і тим самим кодом: другого
    * визначення «що сталося з цими грошима» бути не повинно. Адмін дивиться на
@@ -115,11 +113,6 @@ export default async function adminRoutes(fastify: FastifyInstance) {
         before: money(result.before),
         after: money(result.after),
         delta: money(result.delta),
-        // Непорожній — кошти пішли в бізнес, і `after` це вже враховує.
-        swept: result.swept.map((row) => ({
-          currency: row.currency,
-          amount: money(row.amount),
-        })),
       })
     },
   )

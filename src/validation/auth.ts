@@ -4,7 +4,6 @@ export const registerSchema = z.object({
   email: z.string().email('невірна пошта'),
   password: z.string().min(8, 'мінімум 8 символів').max(200),
   displayName: z.string().trim().min(2, 'мінімум 2 символи').max(80),
-  capability: z.enum(['invest', 'borrow']),
 })
 
 export const loginSchema = z.object({

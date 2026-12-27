@@ -9,7 +9,7 @@ export const transferSchema = z.object({
 })
 
 export const feePreviewSchema = z.object({
-  kind: z.enum(['transfer', 'interest_share', 'origination']).default('transfer'),
+  kind: z.enum(['transfer']).default('transfer'),
   currency: currencyCode,
   amount: amountString,
 })

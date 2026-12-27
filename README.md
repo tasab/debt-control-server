@@ -1,8 +1,12 @@
 # debt-control-server
 
-Backend for the P2P lending platform: Fastify 5 + Drizzle + Postgres.
-Plans live in `docs/` (`PLATFORM_PLAN.md` — concept, `SERVER_PLAN.md` — this stack,
-API contract in §2).
+Backend for Debt Control — a ledger of who holds how much money, with full
+history: Fastify 5 + Drizzle + Postgres.
+
+The business module (registers, members, contributions, P&L) has been removed.
+Migration `0006_people_only` moves every member's balance onto their own wallet;
+the old business tables stay in the database, unread. The original platform plans
+in `docs/` describe that earlier, larger scope and are kept for reference only.
 
 ## Run
 
@@ -46,9 +50,9 @@ src/
   types.ts    Money, ledger entries, Db/Tx, Fastify decorators
   money/      amount · ledger · balances · fees · valuation   ← all money logic
   fx/         providers/ · service (quote-lock) · job
-  domain/     auth · transfers · businesses · members · shares · stats · admin
+  domain/     auth · transfers · shares · stats · admin
   routes/     thin: validate → domain → serialise
-  plugins/    auth (cookie + capabilities guard) · errors
+  plugins/    auth (cookie + admin guard) · errors
   jobs/       reconcile · rate refresh
 db/schema/    drizzle tables      db/migrations/   db/seeds/
 ```

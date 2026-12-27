@@ -11,8 +11,7 @@ import { refreshRates } from '../../src/fx/job.ts'
 /**
  * Мінімум, без якого база не працює, — і жодного демо-світу.
  *
- * Тут навмисно немає ані вигаданих користувачів із балансами, ані кав’ярні з
- * касами: сід ставить довідники (валюти, джерела курсів, тарифи) і один
+ * Тут навмисно немає вигаданих користувачів із балансами: сід ставить довідники (валюти, джерела курсів, тарифи) і один
  * адмінський акаунт, з якого можна увійти. Усе інше — справжні дані, які
  * заводить людина.
  *
@@ -49,7 +48,6 @@ const CURRENCIES = [
 const ADMIN = {
   email: 'admin@gmail.com',
   displayName: 'Admin',
-  capabilities: ['invest', 'borrow'],
   isAdmin: true,
   password: process.env.SEED_ADMIN_PASSWORD ?? 'Admin123',
 }
@@ -89,20 +87,6 @@ async function main() {
         minAmount: config.fees.transferMin,
         maxAmount: config.fees.transferMax,
         payer: 'sender',
-      },
-      {
-        id: 'fee_interest_share_default',
-        kind: 'interest_share',
-        currency: null,
-        percentBps: config.fees.interestShareBps,
-        payer: 'investor',
-      },
-      {
-        id: 'fee_origination_default',
-        kind: 'origination',
-        currency: null,
-        percentBps: config.fees.originationBps,
-        payer: 'borrower',
       },
     ])
     .onConflictDoNothing()

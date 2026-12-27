@@ -19,7 +19,6 @@ export default async function statsRoutes(fastify: FastifyInstance) {
     return points.map((point) => ({
       date: point.date,
       totalBase: money(point.totalBase),
-      kinds: Object.fromEntries(Object.entries(point.kinds).map(([k, v]) => [k, money(v)])),
       currencies: Object.fromEntries(
         Object.entries(point.currencies).map(([k, v]) => [k, money(v)]),
       ),
@@ -31,9 +30,6 @@ export default async function statsRoutes(fastify: FastifyInstance) {
     const data = await summary(request.user.id, { in: target })
     return {
       baseCurrency: data.baseCurrency,
-      wallets: money(data.wallets),
-      invested: money(data.invested),
-      borrowed: money(data.borrowed),
       netWorth: money(data.netWorth),
     }
   })

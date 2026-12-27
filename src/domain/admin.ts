@@ -1,28 +1,15 @@
 import { and, asc, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm'
 import { db } from '../db/index.ts'
-import {
-  auditLog,
-  businessMembers,
-  businesses,
-  sessions,
-  transactions,
-  users,
-} from '../../db/schema/index.ts'
+import { auditLog, sessions, transactions, users } from '../../db/schema/index.ts'
 import { errors } from '../errors.ts'
 import { newId, parseAmount } from '../money/amount.ts'
 import { postTransaction } from '../money/ledger.ts'
-import {
-  businessIncome,
-  externalAccount,
-  memberClaim,
-  userWallet,
-} from '../money/accounts.ts'
-import { availableBalance, balanceOf, walletsForUser } from '../money/balances.ts'
-import { membershipsOf, sweepIntoBusiness } from './members.ts'
+import { externalAccount, userWallet } from '../money/accounts.ts'
+import { availableBalance, walletsForUser } from '../money/balances.ts'
 import type { LedgerEntryInput, Money, RequestContext } from '../types.ts'
 
 /**
- * Admin editing of participants' accounts (D1: the platform is the only source
+ * Admin editing of people's accounts (D1: the platform is the only source
  * of money, and an admin is the only one who may create or remove it).
  *
  * A balance is not a field — it is the sum of an immutable ledger. So «змінити
@@ -32,24 +19,18 @@ import type { LedgerEntryInput, Money, RequestContext } from '../types.ts'
  * account_balances would leave the entries and the balance disagreeing, and the
  * reconciliation job would (rightly) start screaming.
  *
- * Only the spendable wallet is editable. Held money belongs to a funding offer
- * that is still open — releasing it behind the escrow's back would leave a
- * request half-funded with nothing behind it.
+ * Only the spendable wallet is editable.
  */
 
 export type AdjustMode = 'set' | 'credit' | 'debit'
 
 export interface ParticipantView {
   id: string
-  email: string
+  /** null — записаний за іменем, без входу. */
+  email: string | null
   displayName: string
-  capabilities: string[]
   isAdmin: boolean
-  businessName: string | null
   wallets: Array<{ currency: string; available: Money; held: Money; total: Money }>
-  // Кошти учасника лежать не на гаманці, а в бізнесі — без цього поля адмін
-  // бачив би самі нулі там, де насправді є гроші.
-  invested: Array<{ memberId: string; currency: string; amount: Money; businessName: string }>
 }
 
 /** Everyone on the platform, with every currency they hold — including UAH. */
@@ -68,25 +49,59 @@ export async function listParticipants({
       id: users.id,
       email: users.email,
       displayName: users.displayName,
-      capabilities: users.capabilities,
       isAdmin: users.isAdmin,
-      businessName: businesses.name,
     })
     .from(users)
-    .leftJoin(businesses, eq(businesses.ownerUserId, users.id))
     .where(and(...conditions))
     .orderBy(asc(users.displayName), asc(users.id))
     .limit(limit)
 
   return Promise.all(
-    rows.map(async (row) => ({
-      ...row,
-      capabilities: row.capabilities ?? [],
-      businessName: row.businessName ?? null,
-      invested: await investedOf(row.id),
-      wallets: await walletsForUser(row.id),
-    })),
+    rows.map(async (row) => ({ ...row, wallets: await walletsForUser(row.id) })),
   )
+}
+
+/**
+ * Записати людину за самим лише іменем.
+ *
+ * Для обліку «у кого скільки» людині не потрібен акаунт: пошти й пароля немає,
+ * увійти нею не можна. Два однакових імені в списку нічим не розрізнялися б,
+ * тож друге не приймається — хай буде прізвище чи прізвисько.
+ */
+export async function createPerson(
+  { adminId, displayName }: { adminId: string; displayName: string },
+  context: RequestContext = {},
+) {
+  return db.transaction(async (tx) => {
+    // Замок на час транзакції: подвійний дотик не створить двох однакових людей.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('users.create_person'))`)
+    const [taken] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(sql`lower(${users.displayName}) = lower(${displayName})`, isNull(users.deletedAt)))
+      .limit(1)
+    if (taken) {
+      throw errors.conflict('NAME_TAKEN', 'Людина з таким іменем уже є', {
+        displayName: 'Таке ім’я вже є — додайте прізвище чи уточнення',
+      })
+    }
+
+    const [person] = await tx
+      .insert(users)
+      .values({ id: newId('usr'), displayName })
+      .returning()
+    await tx.insert(auditLog).values({
+      id: newId('aud'),
+      actorId: adminId,
+      action: 'admin.create_person',
+      entity: 'user',
+      entityId: person!.id,
+      data: { displayName },
+      ip: context.ip ?? null,
+      userAgent: context.userAgent ?? null,
+    })
+    return person!
+  })
 }
 
 /**
@@ -106,7 +121,6 @@ export async function adjustBalance(
     mode,
     amount,
     comment,
-    memberId,
     idempotencyKey,
   }: {
     adminId: string
@@ -115,15 +129,12 @@ export async function adjustBalance(
     mode: AdjustMode
     amount: string
     comment: string
-    /** Правимо не гаманець, а борг бізнесу перед цим учасником. */
-    memberId?: string | null
     idempotencyKey?: string | null
   },
   context: RequestContext = {},
 ): Promise<{
   transactionId: string
   replayed: boolean
-  swept: Array<{ currency: string; amount: Money }>
   before: Money
   after: Money
   delta: Money
@@ -142,22 +153,14 @@ export async function adjustBalance(
     .limit(1)
   if (!user) throw errors.notFound('Користувача')
 
-  // Борг бізнесу перед учасником живе від'ємним, але правиться так само, як
-  // гаманець: адмін вводить «скільки має бути», а знак — деталь журналу.
-  const membership = memberId ? await memberOf(memberId, userId) : null
-
   return db.transaction(async (tx) => {
-    const target = membership
-      ? await memberClaim(membership.id, currency, tx)
-      : await userWallet(userId, currency, tx)
+    const target = await userWallet(userId, currency, tx)
     const external = await externalAccount(currency, tx)
 
     // Read the balance inside the transaction. postTransaction locks both
     // accounts and re-checks, so a concurrent transfer cannot slip between the
     // delta being computed and being applied without being noticed.
-    const before = membership
-      ? -(await balanceOf(target.id, tx))
-      : await availableBalance(userId, currency, tx)
+    const before = await availableBalance(userId, currency, tx)
     const delta = mode === 'set' ? value - before : mode === 'credit' ? value : -value
     if (delta === 0n) {
       throw errors.validation('Баланс уже такий — змінювати нічого', {
@@ -174,26 +177,22 @@ export async function adjustBalance(
           userId,
           currency,
           mode,
-          memberId: membership?.id ?? null,
           before: before.toString(),
           after: (before + delta).toString(),
           comment,
         },
         entries: [
-          // Для боргу знак протилежний: більший борг — це «глибший мінус».
-          // Зустрічний рядок мусить дзеркалити саме його, інакше транзакція
-          // не сходиться в нуль.
           {
             accountId: external.id,
             currency,
-            amount: membership ? delta : -delta,
+            amount: -delta,
             entryType: 'adjustment',
             comment,
           },
           {
             accountId: target.id,
             currency,
-            amount: membership ? -delta : delta,
+            amount: delta,
             entryType: 'adjustment',
             counterpartyId: adminId,
             comment,
@@ -226,54 +225,14 @@ export async function adjustBalance(
       })
     }
 
-    // Гаманець активного учасника — не місце, де гроші лежать: вони працюють
-    // у бізнесі. Тож поповнення через коригування йде туди ж, куди пішло б
-    // будь-яке інше, і «after» показує те, що справді лишилось на рахунку, а
-    // не проміжний стан, якого вже немає.
-    const swept =
-      !membership && delta > 0n
-        ? await sweepIntoBusiness(tx, userId, adminId, 'Коригування балансу')
-        : []
-    const after = swept.length > 0 ? await availableBalance(userId, currency, tx) : before + delta
-
-
     return {
       transactionId: posted.transactionId,
       replayed: posted.replayed,
-      swept,
       before,
-      after,
+      after: before + delta,
       delta,
     }
   })
-}
-
-/** Участь, яка справді належить цьому користувачеві. */
-async function memberOf(memberId: string, userId: string) {
-  const [row] = await db
-    .select({ id: businessMembers.id })
-    .from(businessMembers)
-    .where(and(eq(businessMembers.id, memberId), eq(businessMembers.userId, userId)))
-    .limit(1)
-  if (!row) throw errors.notFound('Участь')
-  return row
-}
-
-/** Скільки в людини лежить у бізнесах, по валютах. */
-async function investedOf(userId: string) {
-  const memberships = await membershipsOf(userId)
-  return memberships
-    .filter((m) => m.status === 'active')
-    .flatMap((m) =>
-      m.balances
-        .filter((row) => row.balance !== 0n)
-        .map((row) => ({
-          memberId: m.id,
-          currency: row.currency,
-          amount: row.balance,
-          businessName: m.businessName,
-        })),
-    )
 }
 
 /**
@@ -289,9 +248,8 @@ async function investedOf(userId: string) {
  * обмеження й дописує залишки:
  *
  *   гаманець → external   гроші виходять із системи, як при виплаті готівкою
- *   борг      → виторг    бізнес більше не винен — прощений борг це його дохід
  *
- * Обидва боки лишаються в журналі проводкою з поясненням, тож «кудиділися ті
+ * Списання лишається в журналі проводкою з поясненням, тож «куди ділися ті
  * 12 000» матиме відповідь і через рік. Сума журналу, як завжди, нульова.
  */
 export async function deleteParticipant(
@@ -309,21 +267,8 @@ export async function deleteParticipant(
     .limit(1)
   if (!user) throw errors.notFound('Користувача')
 
-  // Бізнес — не «залишок на рахунку», а ціла структура з касами, учасниками
-  // й боргами перед ними. Осиротити її мовчки не можна навіть із force.
-  const [ownedBusiness] = await db
-    .select({ id: businesses.id, name: businesses.name })
-    .from(businesses)
-    .where(eq(businesses.ownerUserId, userId))
-    .limit(1)
-  if (ownedBusiness) {
-    throw errors.conflict('USER_OWNS_BUSINESS', `У користувача є бізнес «${ownedBusiness.name}»`)
-  }
-
   const wallets = await walletsForUser(userId)
   const funded = wallets.filter((w) => w.available !== 0n)
-  const memberships = await membershipsOf(userId)
-  const owed = memberships.filter((m) => m.balances.some((row) => row.balance !== 0n))
 
   if (!force) {
     if (funded.length > 0) {
@@ -331,17 +276,12 @@ export async function deleteParticipant(
         userId: funded.map((w) => w.currency).join(', '),
       })
     }
-    if (owed.length > 0 || memberships.some((m) => m.status === 'active')) {
-      throw errors.conflict('USER_IN_BUSINESS', 'Користувач ще бере участь у бізнесі', {
-        userId: memberships.map((m) => m.businessName).join(', '),
-      })
-    }
   }
 
   return db.transaction(async (tx) => {
     const now = new Date()
     const reason = `Списано при видаленні користувача ${user.displayName}`
-    const writtenOff: Array<{ currency: string; amount: Money; source: string }> = []
+    const writtenOff: Array<{ currency: string; amount: Money }> = []
 
     if (force) {
       const entries: LedgerEntryInput[] = []
@@ -365,36 +305,7 @@ export async function deleteParticipant(
             comment: reason,
           },
         )
-        writtenOff.push({ currency: wallet.currency, amount: wallet.available, source: 'гаманець' })
-      }
-
-      for (const membership of memberships) {
-        for (const row of membership.balances) {
-          if (row.balance === 0n) continue
-          const claim = await memberClaim(membership.id, row.currency, tx)
-          const income = await businessIncome(membership.businessId, row.currency, tx)
-          entries.push(
-            {
-              accountId: claim.id,
-              currency: row.currency,
-              amount: row.balance,
-              entryType: 'adjustment',
-              comment: reason,
-            },
-            {
-              accountId: income.id,
-              currency: row.currency,
-              amount: -row.balance,
-              entryType: 'adjustment',
-              comment: reason,
-            },
-          )
-          writtenOff.push({
-            currency: row.currency,
-            amount: row.balance,
-            source: membership.businessName,
-          })
-        }
+        writtenOff.push({ currency: wallet.currency, amount: wallet.available })
       }
 
       if (entries.length > 0) {
@@ -403,13 +314,6 @@ export async function deleteParticipant(
           tx,
         )
       }
-
-      // Участі закриваються тут же: людини вже немає, і лишати її активною
-      // означало б показувати бізнесу учасника, якого не існує.
-      await tx
-        .update(businessMembers)
-        .set({ status: 'ended', endedAt: now, hiddenAt: now })
-        .where(eq(businessMembers.userId, userId))
     }
 
     await tx.update(users).set({ deletedAt: now }).where(eq(users.id, userId))
@@ -432,7 +336,6 @@ export async function deleteParticipant(
         writtenOff: writtenOff.map((row) => ({
           currency: row.currency,
           amount: row.amount.toString(),
-          source: row.source,
         })),
       },
       ip: context.ip ?? null,

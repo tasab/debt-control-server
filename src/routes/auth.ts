@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { db } from '../db/index.ts'
-import { businesses, users } from '../../db/schema/index.ts'
+import { users } from '../../db/schema/index.ts'
 import { config } from '../config.ts'
 import { SESSION_COOKIE } from '../plugins/auth.ts'
 import { loginSchema, registerSchema, searchSchema } from '../validation/auth.ts'
@@ -92,12 +92,5 @@ export default async function authRoutes(fastify: FastifyInstance) {
 /** GET /auth/me payload — shared by register/login/refresh so all four agree. */
 async function mePayload(user: { id: string }) {
   const [full] = await db.select().from(users).where(eq(users.id, user.id)).limit(1)
-  const [business] = await db
-    .select({ id: businesses.id })
-    .from(businesses)
-    .where(eq(businesses.ownerUserId, user.id))
-    .limit(1)
-
-  // Рейтинг рахувався з історії позик; без неї оцінювати нема чого.
-  return serializeUser(full, { businessId: business?.id ?? null })
+  return serializeUser(full)
 }

@@ -8,7 +8,7 @@ import {
 import { db } from '../db/index.ts'
 import { AppError, errors } from '../errors.ts'
 import { newId } from './amount.ts'
-import { NON_NEGATIVE_KINDS, NON_POSITIVE_KINDS } from './accounts.ts'
+import { NON_NEGATIVE_KINDS } from './accounts.ts'
 import type {
   DbOrTx,
   LedgerEntryInput,
@@ -32,14 +32,13 @@ interface AccountState {
  * Guarantees, all inside one SQL transaction:
  *   1. Σ amount === 0 per currency (money is neither created nor destroyed);
  *   2. accounts are locked FOR UPDATE in id order (no deadlock, no double spend);
- *   3. wallet/hold/register balances never go negative, and a member's claim
- *      never goes positive (both directions of the same rule);
+ *   3. wallet and hold balances never go negative;
  *   4. a repeated Idempotency-Key returns the original transactionId instead of
  *      posting a second time;
  *   5. account_balances moves with the entries, never in a follow-up write.
  *
  * @param {object} input
- * @param {string} input.type            transaction type (transfer, fx, disbursement…)
+ * @param {string} input.type            transaction type (transfer, fx, adjustment…)
  * @param {Array}  input.entries         [{ accountId, currency, amount: bigint, ... }]
  * @param {string} [input.idempotencyKey]
  * @param {string} [input.actorId]
@@ -157,14 +156,6 @@ async function postWithin(
     if (NON_NEGATIVE_KINDS.has(account.kind) && account.balance < 0n) {
       throw errors.insufficientFunds({
         amount: `недостатньо ${account.currency} на рахунку`,
-        accountId,
-      })
-    }
-    // Зобов'язання перевіряється з другого боку: борг перед учасником не може
-    // стати від'ємним боргом, тобто учасник не може забрати більше, ніж має.
-    if (NON_POSITIVE_KINDS.has(account.kind) && account.balance > 0n) {
-      throw errors.insufficientFunds({
-        amount: `недостатньо ${account.currency} на рахунку учасника`,
         accountId,
       })
     }

@@ -7,7 +7,7 @@ import { sessions, users } from '../../db/schema/index.ts'
 import { config } from '../config.ts'
 import { errors } from '../errors.ts'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import type { AuthUser, Capability } from '../types.ts'
+import type { AuthUser } from '../types.ts'
 
 export const SESSION_COOKIE = 'sid'
 
@@ -15,7 +15,7 @@ export const SESSION_COOKIE = 'sid'
  * Auth as a decorator, not middleware sprinkled per route:
  *   request.user          — the authenticated user or null
  *   fastify.authenticate  — preHandler that requires a session
- *   fastify.guard([caps])  — preHandler that requires capabilities
+ *   fastify.guard(['admin']) — preHandler that requires an admin
  *
  * The cookie holds a JWT whose `sid` names a row in `sessions`, so logout and
  * rotation revoke access immediately instead of waiting out the JWT lifetime.
@@ -42,19 +42,13 @@ export default fp(async function authPlugin(fastify: FastifyInstance) {
     request.user = (await resolveUser(request)) as AuthUser
   })
 
-  fastify.decorate('guard', function guard(required: Array<Capability | 'admin'> = []) {
+  fastify.decorate('guard', function guard(required: Array<'admin'> = []) {
     return async function guardHandler(request: FastifyRequest) {
       const user = await resolveUser(request)
       if (!user) throw errors.unauthorized()
       request.user = user
-      for (const capability of required) {
-        if (capability === 'admin') {
-          if (!user.isAdmin) throw errors.forbidden('Потрібні права адміністратора')
-          continue
-        }
-        if (!user.capabilities.includes(capability)) {
-          throw errors.forbiddenCapability(capability)
-        }
+      if (required.includes('admin') && !user.isAdmin) {
+        throw errors.forbidden('Потрібні права адміністратора')
       }
     }
   })
@@ -73,7 +67,6 @@ export default fp(async function authPlugin(fastify: FastifyInstance) {
         id: users.id,
         email: users.email,
         displayName: users.displayName,
-        capabilities: users.capabilities,
         isAdmin: users.isAdmin,
         sessionId: sessions.id,
         expiresAt: sessions.expiresAt,

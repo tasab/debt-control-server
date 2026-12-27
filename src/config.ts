@@ -19,14 +19,12 @@ export const config = {
 
   baseCurrency: process.env.BASE_CURRENCY ?? 'UAH',
 
-  // Fee defaults (§12: 0.5% transfer, 10% of investor interest). These seed
+  // Fee defaults (0.5% transfer). These seed
   // fee_policies; runtime always reads the dated policy, never these constants.
   fees: {
     transferPercentBps: int(process.env.FEE_TRANSFER_BPS, 50),
     transferMin: BigInt(process.env.FEE_TRANSFER_MIN ?? '100'),
     transferMax: BigInt(process.env.FEE_TRANSFER_MAX ?? '5000'),
-    interestShareBps: int(process.env.FEE_INTEREST_SHARE_BPS, 1000),
-    originationBps: int(process.env.FEE_ORIGINATION_BPS, 0),
   },
 
   fx: {

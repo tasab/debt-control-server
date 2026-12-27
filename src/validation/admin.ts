@@ -13,10 +13,12 @@ export const listParticipantsSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 })
 
+export const createPersonSchema = z.object({
+  displayName: z.string().trim().min(2, 'мінімум 2 символи').max(80, 'до 80 символів'),
+})
+
 export const adjustBalanceSchema = z.object({
   currency: currencyCode,
-  // Без нього правиться гаманець; із ним — борг бізнесу перед цим учасником.
-  memberId: z.string().min(1).optional(),
   // set — виставити баланс рівним сумі; credit — додати; debit — списати.
   mode: z.enum(['set', 'credit', 'debit']),
   amount: targetAmount,

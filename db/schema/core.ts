@@ -31,16 +31,15 @@ export const currencies = pgTable('currencies', {
 })
 
 // ─── Users & sessions ───────────────────────────────────────────────────────
-// D7: capabilities is an array, not a role enum — growing from ['invest'] to
-// ['invest','borrow'] must be an array append, not a migration.
 export const users = pgTable(
   'users',
   {
     id: text('id').primaryKey(),
-    email: text('email').notNull(),
-    passwordHash: text('password_hash').notNull(),
+    // NULL в обох — людину записав адмін за самим лише іменем: рахунок є, а
+    // входу немає. Пошта й пароль з'являються тільки через реєстрацію.
+    email: text('email'),
+    passwordHash: text('password_hash'),
     displayName: text('display_name').notNull(),
-    capabilities: text('capabilities').array().notNull().default(sql`ARRAY['invest']::text[]`),
     isAdmin: boolean('is_admin').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -107,8 +106,9 @@ export const balanceShares = pgTable(
 
 // ─── Ledger (PLATFORM_PLAN §2.1) ────────────────────────────────────────────
 // Повний перелік видів — у src/types.ts (AccountKind); ownerType/ownerId
-// кажуть, чий це рахунок: ('user', usr_…), ('business', biz_…),
-// ('membership', mem_…) або ('platform', 'platform').
+// кажуть, чий це рахунок: ('user', usr_…) або ('platform', 'platform').
+// У старих базах лежать ще й рахунки ('business', …) — вони заморожені
+// міграцією 0006 і кодом більше не читаються.
 export const accounts = pgTable(
   'accounts',
   {
@@ -124,12 +124,12 @@ export const accounts = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    // One canonical account per (owner, kind, currency). Registers are the
-    // exception — a business may hold several — so they are excluded here and
-    // are always addressed by their own id.
+    // One canonical account per (owner, kind, currency). The two excluded kinds
+    // are archives of the removed business module: a person may have several
+    // closed claims in one currency, one per business they had money in.
     uniqueIndex('idx_accounts_identity')
       .on(t.ownerType, t.ownerId, t.kind, t.currency)
-      .where(sql`kind <> 'business_register'`),
+      .where(sql`kind NOT IN ('business_register', 'member_claim')`),
     index('idx_accounts_owner').on(t.ownerType, t.ownerId),
   ],
 )
@@ -198,7 +198,7 @@ export const feePolicies = pgTable(
   'fee_policies',
   {
     id: text('id').primaryKey(),
-    kind: text('kind').notNull(), // transfer | interest_share | origination
+    kind: text('kind').notNull(), // transfer
     currency: text('currency'), // null = applies to every currency
     percentBps: integer('percent_bps').notNull().default(0),
     fixedAmount: amount('fixed_amount').notNull().default(sql`0`),
@@ -229,7 +229,7 @@ export const auditLog = pgTable(
 )
 
 // Idempotency replay cache for writes that do not themselves post to the ledger
-// (creating a funding request, cancelling one). Ledger writes get their guard
+// Ledger writes get their guard
 // from transactions.idempotency_key instead.
 export const idempotencyRecords = pgTable(
   'idempotency_records',

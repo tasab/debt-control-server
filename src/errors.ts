@@ -27,8 +27,6 @@ export class AppError extends Error {
 export const errors = {
   unauthorized: () => new AppError('UNAUTHORIZED', 'Потрібна автентифікація', { status: 401 }),
   forbidden: (message = 'Немає доступу'): AppError => new AppError('FORBIDDEN', message, { status: 403 }),
-  forbiddenCapability: (capability: string): AppError =>
-    new AppError('FORBIDDEN_CAPABILITY', `Потрібна можливість «${capability}»`, { status: 403 }),
   notFound: (what = 'Ресурс'): AppError => new AppError('NOT_FOUND', `${what} не знайдено`, { status: 404 }),
   validation: (message: string, fields?: ErrorFields): AppError => new AppError('VALIDATION', message, { status: 422, fields }),
   conflict: (code: string, message: string, fields?: ErrorFields): AppError => new AppError(code, message, { status: 409, fields }),
@@ -39,12 +37,6 @@ export const errors = {
     new AppError('QUOTE_EXPIRED', 'Курс протух, оновіть котирування', { status: 409 }),
   rateStale: () =>
     new AppError('RATE_STALE', 'Курс недоступний, спробуйте пізніше', { status: 503 }),
-  requestNotOpen: () =>
-    new AppError('REQUEST_NOT_OPEN', 'Заявка більше не приймає фінансування', { status: 409 }),
-  belowMinTicket: (fields?: ErrorFields): AppError =>
-    new AppError('BELOW_MIN_TICKET', 'Сума менша за мінімальний внесок', { status: 409, fields }),
-  overfunded: (fields?: ErrorFields): AppError =>
-    new AppError('OVERFUNDED', 'Сума перевищує залишок заявки', { status: 409, fields }),
   idempotencyConflict: () =>
     new AppError(
       'IDEMPOTENCY_CONFLICT',
